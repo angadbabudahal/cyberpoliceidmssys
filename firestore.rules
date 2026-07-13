@@ -1,0 +1,132 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Helpers
+    function isSignedIn() { return request.auth != null; }
+    function isEmailVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    
+    function getOfficerData() {
+      return get(/databases/$(database)/documents/officers/$(request.auth.uid)).data;
+    }
+
+    function isOfficer() { 
+      return isSignedIn() && (exists(/databases/$(database)/documents/officers/$(request.auth.uid)) || request.auth.token.email == "dahalangad@gmail.com"); 
+    }
+
+    function hasRole(role) {
+      return isOfficer() && (
+        (exists(/databases/$(database)/documents/officers/$(request.auth.uid)) && getOfficerData().role == role) ||
+        (request.auth.token.email == "dahalangad@gmail.com" && role == "ADMIN")
+      );
+    }
+
+    function isAdmin() { return hasRole("ADMIN"); }
+    function isSupervisor() { return hasRole("SUPERVISOR") || isAdmin(); }
+    function isInvestigator() { return hasRole("INVESTIGATOR") || isSupervisor(); }
+
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // Validation Blueprints
+    function isValidComplaint(data) {
+      return data.complainantName is string && data.complainantName.size() <= 200 &&
+             data.complainantEmail is string && data.complainantEmail.size() <= 200 &&
+             data.description is string && data.description.size() <= 10000 &&
+             data.incidentType in ["Social Media Harassment", "Financial Fraud", "Hacking", "Identity Theft", "Other"] &&
+             data.status in ["Pending", "Checked", "Under Investigation", "Resolved"] &&
+             (data.get('priority', 'Low') in ["Low", "Medium", "High"]) &&
+             (data.get('nationalId', '') is string) &&
+             (data.get('isVerified', false) is bool) &&
+             (data.get('creatorId', '') is string) &&
+             (data.get('officerId', '') is string) &&
+             (data.get('documents', []) is list);
+    }
+
+    function isValidLog(data) {
+      return data.complaintId is string && isValidId(data.complaintId) &&
+             data.action is string && data.action.size() <= 500 &&
+             data.officerId == request.auth.uid;
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string &&
+             data.title is string && data.title.size() <= 200 &&
+             data.message is string && data.message.size() <= 1000 &&
+             data.type in ["STATUS_CHANGE", "NEW_COMPLAINT", "NEW_LOG", "DOCUMENT_UPLOAD", "ASSIGNMENT"] &&
+             data.isRead == false &&
+             data.createdAt == request.time;
+    }
+
+    // Officers Collection
+    match /officers/{officerId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Complaints Collection
+    match /complaints/{complaintId} {
+      allow create: if (
+        // Public or Authenticated can create
+        isValidComplaint(incoming()) &&
+        incoming().status == "Pending" &&
+        incoming().isVerified == false && // Cannot self-verify
+        incoming().createdAt == request.time &&
+        (incoming().creatorId == "" || incoming().creatorId == request.auth.uid)
+      );
+
+      allow get: if true; // Publicly accessible via tracking ID
+
+      allow list: if isOfficer() || (isSignedIn() && resource.data.creatorId == request.auth.uid);
+
+      allow update: if (
+        isOfficer() && (
+          // Supervisors/Admins can update any case
+          isSupervisor() || 
+          // Investigators can only update cases assigned to them
+          (isInvestigator() && existing().officerId == request.auth.uid)
+        ) && (
+          // Validating what can be updated
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'officerId', 'updatedAt', 'isVerified']) &&
+          isValidComplaint(incoming()) &&
+          incoming().updatedAt == request.time
+        )
+      ) || (
+        isSignedIn() && existing().creatorId == request.auth.uid && (
+          // Action: Complainant adds documentation or updates description (only if Pending)
+          existing().status == "Pending" &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['description', 'documents', 'updatedAt']) &&
+          isValidComplaint(incoming()) &&
+          incoming().updatedAt == request.time
+        )
+      );
+
+      allow delete: if isOfficer();
+
+      // sub-collection logs
+      match /logs/{logId} {
+        allow read: if true; // Publicly accessible if they have the parent complaint ID
+        allow create: if (
+          isSupervisor() || 
+          (isInvestigator() && get(/databases/$(database)/documents/complaints/$(complaintId)).data.officerId == request.auth.uid)
+        ) && isValidLog(incoming()) && incoming().timestamp == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Notifications Collection
+    match /notifications/{notificationId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if (isSignedIn() || incoming().type == "NEW_COMPLAINT") && isValidNotification(incoming());
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && 
+                    incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+  }
+}

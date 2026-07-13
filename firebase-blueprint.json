@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "Complaint": {
+      "title": "Complaint",
+      "description": "A cybercrime complaint filed by a citizen.",
+      "type": "object",
+      "properties": {
+        "complainantName": { "type": "string", "description": "Full name of the complainant." },
+        "complainantEmail": { "type": "string", "description": "Contact email of the complainant." },
+        "description": { "type": "string", "description": "Detailed description of the cybercrime incident." },
+        "incidentType": { "type": "string", "enum": ["Social Media Harassment", "Financial Fraud", "Hacking", "Identity Theft", "Other"], "description": "Category of the incident." },
+        "incidentDate": { "type": "string", "format": "date-time", "description": "When the incident occurred." },
+        "nationalId": { "type": "string", "description": "Optional National ID for verification." },
+        "isVerified": { "type": "boolean", "description": "Whether the complainant's identity is verified." },
+        "verifiedAt": { "type": "string", "format": "date-time", "description": "Timestamp of verification." },
+        "status": { "type": "string", "enum": ["Pending", "Checked", "Under Investigation", "Resolved"], "description": "Current status of the case." },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High"], "description": "Priority level assigned by the bureau." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server-side creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server-side update timestamp." },
+        "officerId": { "type": "string", "description": "UID of the officer assigned to the case." },
+        "creatorId": { "type": "string", "description": "UID of the citizen who filed the complaint (if authenticated)." },
+        "documents": { 
+          "type": "array", 
+          "items": { "type": "object" },
+          "description": "List of document metadata objects."
+        }
+      },
+      "required": ["complainantName", "complainantEmail", "description", "incidentType", "status", "createdAt"]
+    },
+    "InvestigationLog": {
+      "title": "Investigation Log",
+      "description": "A log entry tracking progress on a case.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "description": "Reference to the original complaint." },
+        "action": { "type": "string", "description": "The step taken (e.g., 'Checked', 'Evidence Gathered')." },
+        "notes": { "type": "string", "description": "Additional notes from the investigating officer." },
+        "officerId": { "type": "string", "description": "UID of the officer who performed the action." },
+        "timestamp": { "type": "string", "format": "date-time", "description": "When the log was created." }
+      },
+      "required": ["complaintId", "action", "officerId", "timestamp"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "A real-time alert for a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Recipient UID." },
+        "title": { "type": "string", "description": "Short summary of the event." },
+        "message": { "type": "string", "description": "Detailed notification body." },
+        "type": { "type": "string", "enum": ["STATUS_CHANGE", "NEW_COMPLAINT", "NEW_LOG", "DOCUMENT_UPLOAD"], "description": "Type of event." },
+        "link": { "type": "string", "description": "Navigation link (e.g., /officer/case/ID)." },
+        "isRead": { "type": "boolean", "description": "Whether the notification has been viewed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp." }
+      },
+      "required": ["userId", "title", "message", "type", "isRead", "createdAt"]
+    }
+  },
+  "firestore": {
+    "notifications": {
+      "schema": "Notification",
+      "description": "Collection of real-time alerts for users."
+    },
+    "officers": {
+      "schema": "object",
+      "description": "Collection of authorized Nepal Police Cyber Bureau officers.",
+      "properties": {
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["INVESTIGATOR", "SUPERVISOR", "ADMIN"] },
+        "displayName": { "type": "string" }
+      },
+      "required": ["email", "role"]
+    },
+    "complaints": {
+      "schema": "Complaint",
+      "description": "Collection of all cybercrime complaints."
+    },
+    "complaints/{complaintId}/logs": {
+      "schema": "InvestigationLog",
+      "description": "Logs tracking the progress of a specific complaint."
+    }
+  }
+}
